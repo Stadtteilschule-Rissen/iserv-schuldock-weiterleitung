@@ -1,3 +1,11 @@
+iserv-schuldock-weiterleitung (1.0.3) stable; urgency=medium
+
+  * Freigabeliste: Gruppenkonto direkt über die Spalte „group“ prüfen statt
+    über to_jsonb(g); die Spaltenrechte der schreibgeschützten DB-Rolle
+    erlauben kein to_jsonb auf der ganzen Zeile.
+
+ -- Stadtteilschule Rissen <noreply@campus-rissen.de>  Thu, 17 Dec 2026 16:15:00 +0100
+
 iserv-schuldock-weiterleitung (1.0.2) stable; urgency=medium
 
   * Freigabeliste akzeptiert neben IServ-Benutzernamen jetzt auch Gruppen

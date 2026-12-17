@@ -215,7 +215,7 @@ function userInAllowedGroupsOrRoles(string $user, array $entries): bool
               join idm_group g on g.id = ug.group_id
               where ug.user_id = u.id and g.deleted is null
                 and (lower(g.name) in (select json_array_elements_text(?::json))
-                     or lower(to_jsonb(g)->>\'group\') in (select json_array_elements_text(?::json)))
+                     or lower(g."group") in (select json_array_elements_text(?::json)))
             )
             or exists (
               select 1 from idm_user_role ur
