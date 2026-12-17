@@ -54,7 +54,7 @@ den Timer `iserv-schuldock-weiterleitung-sync.timer` und einmalig den Navigation
 Verwaltung > Navigation anpassbar).
 
 Danach im Menü **Schuldock-Weiterleitung** öffnen, Schuldock-Benutzerkonto und -Passwort
-eintragen, „Weiterleitung aktiv“ setzen und speichern. Anschließend unter „Ordner“ die
+eintragen, „Automatisch abgleichen (alle 5 Minuten)“ anhaken und speichern. Anschließend unter „Ordner“ die
 gewünschten Schuldock-Ordner den lokalen Zielordnern zuordnen (oder einen neuen Ordner
 angeben, der im IServ angelegt wird). „Auch bereits vorhandene Nachrichten übernehmen“
 holt beim ersten Abgleich den kompletten Ordner; ohne Haken beginnt der Abgleich mit

@@ -116,7 +116,12 @@ if (!userAllowed($cfg, $localUser)) {
 $dataDir = stateDir($cfg);
 $csrf = $_SESSION['csrf'] ??= bin2hex(random_bytes(16));
 $flash = $_SESSION['flash'] ?? null;
-unset($_SESSION['flash']);
+$flashArea = (string)($_SESSION['flash_area'] ?? '');
+$flashType = (string)($_SESSION['flash_type'] ?? 'ok');
+unset($_SESSION['flash'], $_SESSION['flash_area'], $_SESSION['flash_type']);
+if (!in_array($flashType, ['ok', 'warn', 'error'], true)) {
+    $flashType = 'ok';
+}
 $error = null;
 $postUser = null;
 $postEnabled = null;
@@ -129,8 +134,10 @@ try {
     $cyrusError = $e->getMessage();
 }
 
-$flashRedirect = static function (string $msg): never {
+$flashRedirect = static function (string $msg, string $area = '', string $type = 'ok'): never {
     $_SESSION['flash'] = $msg;
+    $_SESSION['flash_area'] = $area;
+    $_SESSION['flash_type'] = $type;
     header('Location: ' . BASE . '/');
     exit;
 };
@@ -197,7 +204,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                                 $data['schuldock_folders'] = [];
                             }
                             saveUser($dataDir, $localUser, $data);
-                            $flashRedirect($enabled ? 'Zugangsdaten gespeichert.' : 'Einstellungen gespeichert.');
+                            $flashRedirect($enabled ? 'Zugangsdaten gespeichert.' : 'Einstellungen gespeichert.', 'access');
                         }
                     }
                 } catch (Throwable $e) {
@@ -250,13 +257,13 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                                     $data['folders'][] = ['source' => $source, 'dest' => $dest, 'backfill' => $backfill, 'state' => null];
                                     $data['schuldock_folders'] = $remoteFolders;
                                     saveUser($dataDir, $localUser, $data);
-                                    $flashRedirect('Ordner hinzugefügt.');
+                                    $flashRedirect('Ordner hinzugefügt.', 'folders');
                                 }
                             } elseif ($destExisting !== '' && in_array($destExisting, $localFolders, true)) {
                                 $data['folders'][] = ['source' => $source, 'dest' => $destExisting, 'backfill' => $backfill, 'state' => null];
                                 $data['schuldock_folders'] = $remoteFolders;
                                 saveUser($dataDir, $localUser, $data);
-                                $flashRedirect('Ordner hinzugefügt.');
+                                $flashRedirect('Ordner hinzugefügt.', 'folders');
                             } else {
                                 $error = 'Bitte einen Zielordner auswählen oder einen neuen Namen angeben.';
                             }
@@ -291,7 +298,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
                 } else {
                     array_splice($data['folders'], $idx, 1);
                     saveUser($dataDir, $localUser, $data);
-                    $flashRedirect('Ordner entfernt.');
+                    $flashRedirect('Ordner entfernt.', 'folders');
                 }
             } catch (Throwable $e) {
                 $error = $e->getMessage();
@@ -305,18 +312,23 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         } else {
             $lock = lockUser($dataDir, $localUser, false);
             if ($lock === false) {
-                $flashRedirect('Synchronisierung läuft bereits.');
+                $flashRedirect('Synchronisierung läuft bereits – bitte einen Moment warten.', 'sync', 'warn');
             }
             try {
                 $data = loadUser($dataDir, $localUser);
                 if (!$data || empty($data['enabled']) || empty($data['password_enc']) || empty($data['folders'])) {
-                    $error = 'Weiterleitung ist nicht vollständig eingerichtet.';
+                    $error = 'Der automatische Abgleich ist nicht vollständig eingerichtet.';
                 } else {
                     $res = syncUser($dataDir, $localUser, $cfg, $data, $cyrusPw, 20);
                     if ($res['error'] !== null) {
-                        $flashRedirect('Fehler beim Abgleich: ' . $res['error']);
+                        $flashRedirect('Fehler beim Abgleich: ' . $res['error'], 'sync', 'error');
                     }
-                    $flashRedirect($res['delivered'] . ' Nachricht(en) übernommen.');
+                    $flashRedirect(
+                        $res['delivered'] === 0
+                            ? 'Abgleich abgeschlossen: keine neuen Nachrichten.'
+                            : 'Abgleich abgeschlossen: ' . $res['delivered'] . ' Nachricht(en) übernommen.',
+                        'sync'
+                    );
                 }
             } catch (Throwable $e) {
                 $error = $e->getMessage();
@@ -331,7 +343,7 @@ if (($_SERVER['REQUEST_METHOD'] ?? 'GET') === 'POST') {
         } else {
             try {
                 deleteUserData($dataDir, $localUser);
-                $flashRedirect('Zugangsdaten und Einstellungen gelöscht.');
+                $flashRedirect('Zugangsdaten und Einstellungen gelöscht.', 'access');
             } catch (Throwable $e) {
                 $error = $e->getMessage();
             } finally {
@@ -465,11 +477,10 @@ $lastRun = !empty($data['last_run']) ? date('d.m.Y H:i', strtotime((string)$data
   <div class="panel-heading"><h1 class="panel-title">Schuldock-Weiterleitung</h1></div>
   <div class="panel-body">
     <p>Holt neue E-Mails aus Ihrem Schuldock-Postfach per IMAP in Ihr IServ-Postfach. Die Nachrichten bleiben in Schuldock erhalten und werden dort nicht verändert.</p>
-    <?php if ($flash !== null): ?><div class="alert ok"><?= $h($flash) ?></div><?php endif; ?>
     <?php if ($error !== null): ?><div class="alert error"><?= $h($error) ?></div><?php endif; ?>
     <dl class="status">
-      <dt>Status</dt>
-      <dd><?= !$hasCreds ? 'Noch nicht eingerichtet' : (!empty($data['enabled']) ? 'Aktiv' : 'Deaktiviert') ?></dd>
+      <dt>Automatischer Abgleich</dt>
+      <dd><?= !$hasCreds ? 'Noch nicht eingerichtet' : (!empty($data['enabled']) ? 'Aktiv (alle 5 Minuten)' : 'Aus') ?></dd>
       <?php if ($lastRun !== null): ?>
         <dt>Zuletzt abgeglichen</dt>
         <dd><?= $h($lastRun) ?><?= $data['last_count'] !== null ? ' – ' . (int)$data['last_count'] . ' Nachricht(en) übernommen' : '' ?></dd>
@@ -485,6 +496,7 @@ $lastRun = !empty($data['last_run']) ? date('d.m.Y H:i', strtotime((string)$data
 <div class="panel">
   <div class="panel-heading"><h2 class="panel-title">Zugangsdaten Schuldock</h2></div>
   <div class="panel-body">
+    <?php if ($flash !== null && $flashArea === 'access'): ?><div class="alert <?= $h($flashType) ?>" role="status"><?= $h($flash) ?></div><?php endif; ?>
     <form method="post" autocomplete="off">
       <input type="hidden" name="csrf" value="<?= $h($csrf) ?>">
       <input type="hidden" name="action" value="save">
@@ -498,7 +510,8 @@ $lastRun = !empty($data['last_run']) ? date('d.m.Y H:i', strtotime((string)$data
         <p class="muted">Wird verschlüsselt auf dem IServ gespeichert und nie angezeigt. Leer lassen, um das gespeicherte Passwort zu behalten.</p>
       </div>
       <div class="field">
-        <label class="check"><input type="checkbox" name="enabled" value="1"<?= $formEnabled ? ' checked' : '' ?>> Weiterleitung aktiv</label>
+        <label class="check"><input type="checkbox" name="enabled" value="1"<?= $formEnabled ? ' checked' : '' ?>> Automatisch abgleichen (alle 5 Minuten)</label>
+        <p class="muted" style="margin: 6px 0 0 24px;">Ohne Haken werden keine E-Mails abgeholt; Zugangsdaten und Ordnerzuordnungen bleiben gespeichert.</p>
       </div>
       <button class="btn" type="submit">Speichern</button>
     </form>
@@ -508,11 +521,12 @@ $lastRun = !empty($data['last_run']) ? date('d.m.Y H:i', strtotime((string)$data
 <div class="panel">
   <div class="panel-heading"><h2 class="panel-title">Ordner</h2></div>
   <div class="panel-body">
+    <?php if ($flash !== null && $flashArea === 'folders'): ?><div class="alert <?= $h($flashType) ?>" role="status"><?= $h($flash) ?></div><?php endif; ?>
     <?php if ($remoteError !== null): ?><div class="alert warn"><?= $h($remoteError) ?></div><?php endif; ?>
     <?php if ($localError !== null && $hasCreds): ?><div class="alert warn"><?= $h($localError) ?></div><?php endif; ?>
 
     <?php if (!$hasCreds): ?>
-      <p class="muted">Bitte zuerst die Zugangsdaten speichern und die Weiterleitung aktivieren.</p>
+      <p class="muted">Bitte zuerst die Zugangsdaten speichern.</p>
     <?php else: ?>
       <?php if (!$data['folders']): ?>
         <p class="muted">Noch keine Ordner zugeordnet. Ohne Zuordnung wird nichts abgeholt.</p>
@@ -576,9 +590,10 @@ $lastRun = !empty($data['last_run']) ? date('d.m.Y H:i', strtotime((string)$data
 <div class="panel">
   <div class="panel-heading"><h2 class="panel-title">Abgleich</h2></div>
   <div class="panel-body">
-    <p class="muted">Der automatische Abgleich läuft alle 5 Minuten. Bereits abgeholte Nachrichten werden über ihren Inhalt erkannt und nicht doppelt abgelegt.</p>
+    <?php if ($flash !== null && $flashArea === 'sync'): ?><div class="alert <?= $h($flashType) ?>" role="status"><?= $h($flash) ?></div><?php endif; ?>
+    <p class="muted">Der automatische Abgleich läuft alle 5 Minuten, wenn oben „Automatisch abgleichen“ aktiviert ist. Bereits abgeholte Nachrichten werden über ihren Inhalt erkannt und nicht doppelt abgelegt.</p>
     <div class="actions">
-      <form method="post" class="inline">
+      <form method="post" class="inline" onsubmit="var b=this.querySelector('button'); if(b.disabled) return false; b.disabled=true; b.textContent='Synchronisierung läuft …'; document.getElementById('sync-progress').hidden=false; return true;">
         <input type="hidden" name="csrf" value="<?= $h($csrf) ?>">
         <input type="hidden" name="action" value="sync">
         <button class="btn" type="submit"<?= (!$hasCreds || empty($data['enabled']) || !$data['folders']) ? ' disabled' : '' ?>>Jetzt synchronisieren</button>
@@ -589,6 +604,7 @@ $lastRun = !empty($data['last_run']) ? date('d.m.Y H:i', strtotime((string)$data
         <button class="btn btn-danger" type="submit">Zugangsdaten und Einstellungen löschen</button>
       </form>
     </div>
+    <p id="sync-progress" class="muted" role="status" hidden style="margin-top: 10px;">Bitte warten – es werden ggf. neue Nachrichten aus Schuldock abgeholt.</p>
   </div>
 </div>
 </body>

@@ -1,3 +1,11 @@
+iserv-schuldock-weiterleitung (1.0.4) stable; urgency=medium
+
+  * Oberfläche: Schalter klarer als „Automatisch abgleichen (alle 5 Minuten)“
+    benannt und Status entsprechend beschriftet; Rückmeldungen erscheinen im
+    jeweiligen Bereich, beim manuellen Abgleich mit Ladeanzeige am Button.
+
+ -- Stadtteilschule Rissen <noreply@campus-rissen.de>  Thu, 17 Dec 2026 16:30:00 +0100
+
 iserv-schuldock-weiterleitung (1.0.3) stable; urgency=medium
 
   * Freigabeliste: Gruppenkonto direkt über die Spalte „group“ prüfen statt
