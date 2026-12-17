@@ -1,0 +1,24 @@
+#!/bin/sh
+set -e
+
+case "$1" in
+    remove|purge)
+        # iservchk (run by the package manager afterwards) then drops the OAuth client.
+        rm -f /var/lib/iserv/auth/clients/schuldock-weiterleitung.json
+        # Menu entry would point to a dead page; drop it and the marker so a reinstall recreates it.
+        runuser -u postgres -- psql -q -d iserv -c \
+            "DELETE FROM config_ui_menu_item WHERE uri ~ '^https?://[^/]+/schuldock-weiterleitung/'" >/dev/null 2>&1 || true
+        sed -i '/^95schuldock-weiterleitung_menu$/d' /var/lib/iserv/config/update.log 2>/dev/null || true
+        systemctl daemon-reload >/dev/null 2>&1 || true
+        ;;
+esac
+
+if [ "$1" = purge ]; then
+    rm -rf /etc/schuldock-weiterleitung
+    rm -rf /var/lib/iserv-schuldock-weiterleitung
+    rm -f /var/lib/iserv/auth/credentials/schuldock-weiterleitung.json /var/lib/iserv/auth/credentials/schuldock-weiterleitung.php
+    deluser --system --quiet schuldock || true
+    delgroup --system --quiet schuldock >/dev/null 2>&1 || true
+fi
+
+#DEBHELPER#

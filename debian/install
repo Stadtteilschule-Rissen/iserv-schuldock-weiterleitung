@@ -1,0 +1,5 @@
+index.php lib.php imap.php worker.php usr/share/iserv-schuldock-weiterleitung/
+iserv/usr /
+units/iserv-schuldock-weiterleitung.service lib/systemd/system/
+units/iserv-schuldock-weiterleitung-sync.service lib/systemd/system/
+units/iserv-schuldock-weiterleitung-sync.timer lib/systemd/system/

@@ -1,0 +1,3 @@
+# local secrets of a manual install; anchored so the packaged template dir iserv/.../config.php/ is kept
+/config.php
+*.deb

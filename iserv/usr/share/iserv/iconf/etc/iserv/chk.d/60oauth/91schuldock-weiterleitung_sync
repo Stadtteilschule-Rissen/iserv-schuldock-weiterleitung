@@ -1,0 +1,4 @@
+# iserv-schuldock-weiterleitung: enable the periodic sync timer
+Test "schuldock-weiterleitung: start timer"
+  "systemctl is-enabled --quiet iserv-schuldock-weiterleitung-sync.timer && systemctl is-active --quiet iserv-schuldock-weiterleitung-sync.timer"
+  "systemctl enable --now iserv-schuldock-weiterleitung-sync.timer"

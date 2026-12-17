@@ -1,0 +1,4 @@
+# iserv-schuldock-weiterleitung: start only after 80auth_clients has written the OAuth credentials
+Test "schuldock-weiterleitung: start service"
+  "systemctl is-enabled --quiet iserv-schuldock-weiterleitung && systemctl is-active --quiet iserv-schuldock-weiterleitung"
+  "systemctl enable --now iserv-schuldock-weiterleitung"

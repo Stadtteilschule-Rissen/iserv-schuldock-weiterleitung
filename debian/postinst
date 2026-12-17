@@ -1,0 +1,10 @@
+#!/bin/sh
+set -e
+
+if [ "$1" = configure ]; then
+    adduser --system --group --no-create-home --home /nonexistent --quiet schuldock
+fi
+
+systemctl daemon-reload >/dev/null 2>&1 || true
+
+#DEBHELPER#

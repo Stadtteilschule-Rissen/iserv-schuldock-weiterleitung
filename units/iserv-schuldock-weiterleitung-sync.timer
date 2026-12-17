@@ -1,0 +1,11 @@
+[Unit]
+Description=IServ Schuldock-Weiterleitung: Abgleich alle 5 Minuten
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+RandomizedDelaySec=30
+Unit=iserv-schuldock-weiterleitung-sync.service
+
+[Install]
+WantedBy=timers.target

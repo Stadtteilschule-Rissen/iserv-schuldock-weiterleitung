@@ -1,0 +1,5 @@
+# iserv-schuldock-weiterleitung: settings file and OAuth client definition (registered by 60oauth/80auth_clients)
+MkDir 0755 root:root /etc/schuldock-weiterleitung
+Check /etc/schuldock-weiterleitung/config.php
+ChPerm 0644 root:root /etc/schuldock-weiterleitung/config.php
+Check /var/lib/iserv/auth/clients/schuldock-weiterleitung.json

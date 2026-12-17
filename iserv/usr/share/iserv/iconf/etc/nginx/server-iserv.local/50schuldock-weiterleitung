@@ -1,0 +1,13 @@
+
+# iserv-schuldock-weiterleitung (^~ so IServ's regex locations for fonts/assets don't take over)
+location = /schuldock-weiterleitung {
+    return 301 /schuldock-weiterleitung/;
+}
+location ^~ /schuldock-weiterleitung/fonts/ {
+    alias /usr/share/iserv/css/assets/fonts/;
+}
+location ^~ /schuldock-weiterleitung/ {
+    proxy_pass http://127.0.0.1:8712;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-Proto https;
+}

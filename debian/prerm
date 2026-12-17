@@ -1,0 +1,13 @@
+#!/bin/sh
+set -e
+
+# Units are installed via debian/install, so debhelper does not generate stop logic for them.
+if [ "$1" = remove ] && [ -d /run/systemd/system ]; then
+    systemctl disable iserv-schuldock-weiterleitung-sync.timer \
+        iserv-schuldock-weiterleitung.service >/dev/null 2>&1 || true
+    deb-systemd-invoke stop iserv-schuldock-weiterleitung-sync.timer \
+        iserv-schuldock-weiterleitung-sync.service \
+        iserv-schuldock-weiterleitung.service >/dev/null 2>&1 || true
+fi
+
+#DEBHELPER#

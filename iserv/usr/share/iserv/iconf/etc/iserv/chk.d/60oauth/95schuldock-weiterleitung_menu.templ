@@ -1,0 +1,11 @@
+# iserv-schuldock-weiterleitung: create the menu entry once (visible for all users; adjust under Verwaltung > Navigation).
+# The update.log marker keeps admin changes and deletions; an existing entry for /schuldock-weiterleitung/ is reused.
+Test "schuldock-weiterleitung: create menu entry"
+  grep -qx 95schuldock-weiterleitung_menu /var/lib/iserv/config/update.log
+  ---
+  psql_auto iserv postgres -c "
+      INSERT INTO config_ui_menu_item (name, icon, icon_set, icon_color, uri, target, active)
+      SELECT 'Schuldock-Weiterleitung', 'envelope', 'fa', '0062b3', 'https://$Servername/schuldock-weiterleitung/', 'iframe', true
+      WHERE NOT EXISTS (SELECT 1 FROM config_ui_menu_item WHERE uri ~ '^https?://[^/]+/schuldock-weiterleitung/')
+    " &&
+    echo 95schuldock-weiterleitung_menu >> /var/lib/iserv/config/update.log

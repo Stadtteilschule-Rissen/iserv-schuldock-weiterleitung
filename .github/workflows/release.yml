@@ -1,0 +1,48 @@
+# Builds the .deb on a version tag and attaches it to the GitHub release.
+# Stadtteilschule-Rissen/apt picks it up within the hour and publishes it on apt.campus-rissen.de.
+name: release
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  deb:
+    runs-on: ubuntu-latest
+    container: debian:bookworm # same release as IServ
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build package
+        run: |
+          apt-get update -q
+          apt-get install -qy --no-install-recommends build-essential debhelper
+          test "$(dpkg-parsechangelog -S Version)" = "${GITHUB_REF_NAME#v}" # tag must match debian/changelog
+          chmod +x debian/rules debian/postinst debian/prerm debian/postrm
+          dpkg-buildpackage -us -uc -b
+          dpkg-deb -f ../iserv-schuldock-weiterleitung_*_all.deb Tag | grep -q 'role::plugin'
+          # guard: OAuth template, config template, nginx fragment and units must be in the package
+          dpkg-deb -c ../iserv-schuldock-weiterleitung_*_all.deb | grep -q 'iconf/etc/schuldock-weiterleitung/config.php/40config.pl'
+          dpkg-deb -c ../iserv-schuldock-weiterleitung_*_all.deb | grep -q 'auth/clients/schuldock-weiterleitung.json/40schuldock-weiterleitung.templ'
+          dpkg-deb -c ../iserv-schuldock-weiterleitung_*_all.deb | grep -q 'iserv-schuldock-weiterleitung-sync.timer'
+          mkdir out && mv ../iserv-schuldock-weiterleitung_*_all.deb out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: deb
+          path: out/
+
+  release:
+    needs: deb
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: deb
+      - name: Attach to release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1 \
+            || gh release create "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" --clobber ./*.deb
