@@ -1,3 +1,10 @@
+iserv-schuldock-weiterleitung (1.0.6) stable; urgency=medium
+
+  * SQL-Skript ohne DO-Block formuliert, damit chkdb es parst und iservchk
+    nicht mehr mit "Unknown command 'DO'" fehlschlägt.
+
+ -- Stadtteilschule Rissen <noreply@campus-rissen.de>  Thu, 17 Dec 2026 21:45:00 +0100
+
 iserv-schuldock-weiterleitung (1.0.5) stable; urgency=medium
 
   * Dedupe-Protokoll jetzt je Zielordner (mit Migration alter Einträge);
