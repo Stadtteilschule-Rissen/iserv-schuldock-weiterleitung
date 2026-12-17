@@ -56,6 +56,13 @@ assert(!validLocalUser('a/b'));
 assert(!validLocalUser('.hidden'));
 assert(!validLocalUser('a..b'));
 
+// --- Access allowlist -------------------------------------------------------
+assert(userAllowed([], 'soeren.schroeder'));
+assert(userAllowed(['allowed_users' => []], 'anyone'));
+assert(userAllowed(['allowed_users' => ['soeren.schroeder']], 'soeren.schroeder'));
+assert(!userAllowed(['allowed_users' => ['soeren.schroeder']], 'other.user'));
+assert(!userAllowed(['allowed_users' => ['soeren.schroeder']], 'Soeren.Schroeder'));
+
 // --- FETCH metadata ---------------------------------------------------------
 $meta = "* 5 FETCH (UID 42 INTERNALDATE \"17-Dec-2026 10:00:00 +0100\" FLAGS (\\Seen \\Answered \\Recent \\Deleted) BODY[] )\r\n";
 $p = parseFetchMeta($meta);

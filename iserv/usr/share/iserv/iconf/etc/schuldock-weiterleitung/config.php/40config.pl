@@ -1,11 +1,12 @@
 #!/usr/bin/perl -CSDAL
-# Builds /etc/schuldock-weiterleitung/config.php from the IServ settings.
+# Builds /etc/schuldock-weiterleitung/config.php from the IServ settings (Verwaltung > Einstellungen > Modul: Schuldock-Weiterleitung).
 use strict;
 use warnings;
 use IServ::Conf;
 our $conf;
 
 sub php_str { my $s = shift // ''; $s =~ s/([\\'])/\\$1/g; "'$s'" }
+sub php_list { '[' . join(', ', map { php_str($_) } @{ $_[0] // [] }) . ']' }
 
 my $iserv = "https://$conf->{Servername}";
 
@@ -16,4 +17,5 @@ print "    'schuldock_imap_host' => 'imap.mail.schuldock.de',\n";
 print "    'schuldock_imap_port' => 993,\n";
 print "    'local_imap_host' => '127.0.0.1',\n";
 print "    'local_imap_port' => 10143,\n";
+print "    'allowed_users' => ", php_list($conf->{SchuldockWeiterleitungAllowedUsers}), ",\n";
 print "];\n";

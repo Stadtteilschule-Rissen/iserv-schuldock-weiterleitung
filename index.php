@@ -82,6 +82,9 @@ if ($path === '/callback') {
     if (!validLocalUser($localUser)) {
         fail(403, 'Benutzerkonto konnte nicht ermittelt werden.');
     }
+    if (!userAllowed($cfg, $localUser)) {
+        fail(403, 'Diese Seite ist nur für ausgewählte Benutzerkonten freigeschaltet.');
+    }
     session_regenerate_id(true);
     $_SESSION['uid'] = $localUser;
     header('Location: ' . BASE . '/');
@@ -106,6 +109,10 @@ if (empty($_SESSION['uid']) || !is_string($_SESSION['uid']) || !validLocalUser($
 
 // --- Logged in --------------------------------------------------------------
 $localUser = (string)$_SESSION['uid'];
+if (!userAllowed($cfg, $localUser)) {
+    session_destroy();
+    fail(403, 'Diese Seite ist nur für ausgewählte Benutzerkonten freigeschaltet.');
+}
 $dataDir = stateDir($cfg);
 $csrf = $_SESSION['csrf'] ??= bin2hex(random_bytes(16));
 $flash = $_SESSION['flash'] ?? null;

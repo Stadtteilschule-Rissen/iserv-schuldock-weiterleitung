@@ -69,6 +69,13 @@ Beim Paket wird `/etc/schuldock-weiterleitung/config.php` von `iservchk` erzeugt
 | `schuldock_imap_host` / `schuldock_imap_port` | Schuldock-IMAP-Server (Standard `imap.mail.schuldock.de`, `993`) |
 | `local_imap_host` / `local_imap_port` | lokaler Cyrus-IMAP (Standard `127.0.0.1`, `10143`) |
 | `data_dir` | optional; Standard `$STATE_DIRECTORY` bzw. `/var/lib/iserv-schuldock-weiterleitung` |
+| `allowed_users` | optional; Liste erlaubter IServ-Benutzernamen (leer = alle), aus der IServ-Einstellung `SchuldockWeiterleitungAllowedUsers` |
+
+**Zugriff einschränken:** Unter Verwaltung > Einstellungen > Modul: Schuldock-Weiterleitung
+kann `Freigeschaltete Benutzerkonten` auf einzelne IServ-Benutzernamen gesetzt werden
+(leer = alle). Die Liste gilt für die Seite und den automatischen Abgleich; danach
+`iservchk` ausführen. Den Navigationseintrag kann man zusätzlich unter Verwaltung >
+Navigation auf eine Gruppe beschränken.
 
 Zugangsdaten stehen nicht in der config: Der OAuth-Client wird von `iservchk` nach
 `/var/lib/iserv/auth/credentials/schuldock-weiterleitung.php` geschrieben, das

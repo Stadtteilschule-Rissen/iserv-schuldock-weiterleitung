@@ -163,6 +163,12 @@ function validLocalUser(string $user): bool
     return preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/', $user) === 1 && !str_contains($user, '..');
 }
 
+function userAllowed(array $cfg, string $user): bool
+{
+    $allowed = $cfg['allowed_users'] ?? [];
+    return !is_array($allowed) || !$allowed || in_array($user, array_map('strval', $allowed), true);
+}
+
 function stateDir(array $cfg): string
 {
     if (!empty($cfg['data_dir'])) {

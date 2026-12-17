@@ -1,0 +1,6 @@
+SchuldockWeiterleitungAllowedUsers:
+name		Freigeschaltete Benutzerkonten
+description	IServ-Benutzernamen, die die Schuldock-Weiterleitung nutzen dürfen (z. B. soeren.schroeder). Leer = alle Benutzer:innen. Gilt für die Seite und den automatischen Abgleich.
+group		Modul: Schuldock-Weiterleitung
+type		array
+default		()

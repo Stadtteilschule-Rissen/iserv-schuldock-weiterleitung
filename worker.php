@@ -21,6 +21,9 @@ try {
 }
 
 foreach ($users as $user) {
+    if (!userAllowed($cfg, $user)) {
+        continue;
+    }
     $lock = lockUser($dataDir, $user, false);
     if ($lock === false) {
         fwrite(STDERR, "$user: übersprungen (läuft bereits)\n");
