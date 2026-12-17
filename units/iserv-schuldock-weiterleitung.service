@@ -1,6 +1,6 @@
 [Unit]
 Description=IServ Schuldock-Weiterleitung (https://<iserv>/schuldock-weiterleitung/)
-After=network.target
+After=network.target postgresql.service
 
 [Service]
 # Static user: Postgres/Cyrus OS accounts are not needed, but a stable name keeps state ownership simple.

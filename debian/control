@@ -9,7 +9,7 @@ Homepage: https://github.com/Stadtteilschule-Rissen/iserv-schuldock-weiterleitun
 
 Package: iserv-schuldock-weiterleitung
 Architecture: all
-Depends: ${misc:Depends}, adduser, iserv-portal, php-cli, php-curl, php-mbstring
+Depends: ${misc:Depends}, adduser, iserv-portal, php-cli, php-curl, php-mbstring, php-pgsql
 # Both tags make the package show up under Verwaltung > Pakete (IServ PackageRepository filter).
 XB-Tag: suite::iserv:portal, role::plugin, implemented-in::php
 Description: IServ: E-Mails aus Schuldock in das lokale IServ-Postfach holen

@@ -56,12 +56,13 @@ assert(!validLocalUser('a/b'));
 assert(!validLocalUser('.hidden'));
 assert(!validLocalUser('a..b'));
 
-// --- Access allowlist -------------------------------------------------------
+// --- Access allowlist (users, groups, roles; DB lookup tested on the IServ) --
+assert(normalizedAllowed([]) === []);
+assert(normalizedAllowed(['allowed_users' => [' Soeren.Schroeder ', '', 'st-kollegium', 'Teacher', 'teacher']]) === ['soeren.schroeder', 'st-kollegium', 'teacher']);
 assert(userAllowed([], 'soeren.schroeder'));
 assert(userAllowed(['allowed_users' => []], 'anyone'));
 assert(userAllowed(['allowed_users' => ['soeren.schroeder']], 'soeren.schroeder'));
-assert(!userAllowed(['allowed_users' => ['soeren.schroeder']], 'other.user'));
-assert(!userAllowed(['allowed_users' => ['soeren.schroeder']], 'Soeren.Schroeder'));
+assert(userAllowed(['allowed_users' => ['Soeren.Schroeder']], 'soeren.schroeder'));
 
 // --- FETCH metadata ---------------------------------------------------------
 $meta = "* 5 FETCH (UID 42 INTERNALDATE \"17-Dec-2026 10:00:00 +0100\" FLAGS (\\Seen \\Answered \\Recent \\Deleted) BODY[] )\r\n";

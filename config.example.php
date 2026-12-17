@@ -15,7 +15,8 @@ return [
     'local_imap_host' => '127.0.0.1',
     'local_imap_port' => 10143,
 
-    // Optional: nur diese IServ-Benutzernamen dürfen die Seite nutzen und abgleichen (leer = alle)
+    // Optional: nur diese Einträge dürfen die Seite nutzen und abgleichen (leer = alle).
+    // Einträge sind IServ-Benutzernamen, Gruppen (Kontoname oder Name, z. B. st-kollegium) oder Rollen (z. B. Teacher).
     'allowed_users' => [],
 
     // Optional: Ablage der Benutzerdaten; Standard ist $STATE_DIRECTORY bzw. /var/lib/iserv-schuldock-weiterleitung

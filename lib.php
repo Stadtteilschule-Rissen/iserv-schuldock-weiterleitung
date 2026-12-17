@@ -163,10 +163,70 @@ function validLocalUser(string $user): bool
     return preg_match('/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/', $user) === 1 && !str_contains($user, '..');
 }
 
-function userAllowed(array $cfg, string $user): bool
+/** @return list<string> */
+function normalizedAllowed(array $cfg): array
 {
     $allowed = $cfg['allowed_users'] ?? [];
-    return !is_array($allowed) || !$allowed || in_array($user, array_map('strval', $allowed), true);
+    if (!is_array($allowed)) {
+        return [];
+    }
+    $out = [];
+    foreach ($allowed as $entry) {
+        if (!is_string($entry) && !is_int($entry)) {
+            continue;
+        }
+        $entry = mb_strtolower(trim((string)$entry), 'UTF-8');
+        if ($entry !== '' && !in_array($entry, $out, true)) {
+            $out[] = $entry;
+        }
+    }
+    return $out;
+}
+
+function userAllowed(array $cfg, string $user): bool
+{
+    $entries = normalizedAllowed($cfg);
+    if (!$entries) {
+        return true;
+    }
+    if (in_array(mb_strtolower($user, 'UTF-8'), $entries, true)) {
+        return true;
+    }
+    return userInAllowedGroupsOrRoles($user, $entries);
+}
+
+/** @param list<string> $entries */
+function userInAllowedGroupsOrRoles(string $user, array $entries): bool
+{
+    // IServ's PostgreSQL database, read-only peer login as role "schuldock".
+    static $pdo;
+    $pdo ??= new PDO(
+        "pgsql:host=/run/postgresql;dbname=iserv;options='-c default_transaction_read_only=on -c statement_timeout=5000'",
+        'schuldock', null,
+        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]
+    );
+    $json = json_encode(array_values($entries), JSON_THROW_ON_ERROR);
+    $st = $pdo->prepare('select exists (
+        select 1 from idm_user u
+        where u."user" = ? and u.deleted is null
+          and (
+            exists (
+              select 1 from idm_user_group ug
+              join idm_group g on g.id = ug.group_id
+              where ug.user_id = u.id and g.deleted is null
+                and (lower(g.name) in (select json_array_elements_text(?::json))
+                     or lower(to_jsonb(g)->>\'group\') in (select json_array_elements_text(?::json)))
+            )
+            or exists (
+              select 1 from idm_user_role ur
+              join idm_role r on r.id = ur.role_id
+              where ur.user_id = u.id
+                and lower(r.name) in (select json_array_elements_text(?::json))
+            )
+          )
+    )');
+    $st->execute([$user, $json, $json, $json]);
+    return (bool)$st->fetchColumn();
 }
 
 function stateDir(array $cfg): string
