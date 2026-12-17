@@ -20,8 +20,21 @@ try {
     exit(1);
 }
 
+$failed = false;
+$totalStart = microtime(true);
+$totalBudget = 600; // keep below systemd TimeoutStartSec=900
 foreach ($users as $user) {
-    if (!userAllowed($cfg, $user)) {
+    if (microtime(true) - $totalStart >= $totalBudget) {
+        fwrite(STDERR, "Schuldock-Weiterleitung: Gesamtzeitlimit erreicht, Rest beim nächsten Lauf.\n");
+        break;
+    }
+    try {
+        if (!userAllowed($cfg, $user) || !userIsActive($user)) {
+            continue;
+        }
+    } catch (Throwable $e) {
+        fwrite(STDERR, "$user: Rechteprüfung fehlgeschlagen: " . $e->getMessage() . "\n");
+        $failed = true;
         continue;
     }
     $lock = lockUser($dataDir, $user, false);
@@ -34,14 +47,20 @@ foreach ($users as $user) {
         if (!$data || empty($data['enabled']) || empty($data['password_enc']) || empty($data['schuldock_user']) || empty($data['folders'])) {
             continue;
         }
-        $res = syncUser($dataDir, $user, $cfg, $data, $cyrusPw, 90, static function (string $line): void {
+        $res = syncUser($dataDir, $user, $cfg, $data, $cyrusPw, 60, static function (string $line): void {
             echo $line, "\n";
         });
         echo $user, ': ', $res['delivered'], ' Nachricht(en)',
+            !empty($res['partial']) ? ' (Teilabgleich, Rest beim nächsten Lauf)' : '',
             $res['error'] !== null ? ' – Fehler: ' . $res['error'] : '', "\n";
+        if ($res['error'] !== null) {
+            $failed = true;
+        }
     } catch (Throwable $e) {
         fwrite(STDERR, "$user: Fehler: " . $e->getMessage() . "\n");
+        $failed = true;
     } finally {
         unlockUser($lock);
     }
 }
+exit($failed ? 1 : 0);

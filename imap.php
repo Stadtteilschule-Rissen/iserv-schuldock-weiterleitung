@@ -7,6 +7,14 @@ class ImapException extends RuntimeException
 {
 }
 
+class ImapConnectionException extends ImapException
+{
+}
+
+class ImapMessageGoneException extends ImapException
+{
+}
+
 /**
  * Minimal IMAP client for the commands this package needs:
  * LOGIN, AUTHENTICATE PLAIN, LIST, EXAMINE, UID SEARCH, UID FETCH (BODY.PEEK[]),
@@ -17,6 +25,7 @@ final class ImapClient
     /** @var resource|null */
     private $sock;
     private int $tag = 0;
+    private bool $preauthenticated = false;
 
     /** @param resource $sock */
     private function __construct($sock)
@@ -36,7 +45,7 @@ final class ImapClient
         ]);
         $sock = @stream_socket_client("ssl://$host:$port", $errno, $errstr, $timeout, STREAM_CLIENT_CONNECT, $context);
         if ($sock === false) {
-            throw new ImapException("Verbindung zu $host fehlgeschlagen: " . ($errstr !== '' ? $errstr : "Fehler $errno"));
+            throw new ImapConnectionException("Verbindung zu $host fehlgeschlagen: " . ($errstr !== '' ? $errstr : "Fehler $errno"));
         }
         return self::start($sock, $timeout);
     }
@@ -45,7 +54,7 @@ final class ImapClient
     {
         $sock = @stream_socket_client("tcp://$host:$port", $errno, $errstr, $timeout, STREAM_CLIENT_CONNECT);
         if ($sock === false) {
-            throw new ImapException("Verbindung zu $host fehlgeschlagen: " . ($errstr !== '' ? $errstr : "Fehler $errno"));
+            throw new ImapConnectionException("Verbindung zu $host fehlgeschlagen: " . ($errstr !== '' ? $errstr : "Fehler $errno"));
         }
         return self::start($sock, $timeout);
     }
@@ -56,15 +65,20 @@ final class ImapClient
         stream_set_timeout($sock, max(1, (int)ceil($timeout)));
         $client = new self($sock);
         $line = $client->readLine();
-        if (!preg_match('/^\* (OK|PREAUTH)\b/i', $line)) {
+        if (preg_match('/^\* PREAUTH\b/i', $line)) {
+            $client->preauthenticated = true;
+        } elseif (!preg_match('/^\* OK\b/i', $line)) {
             $client->close();
-            throw new ImapException('Ungültige IMAP-Begrüßung.');
+            throw new ImapConnectionException('Ungültige IMAP-Begrüßung.');
         }
         return $client;
     }
 
     public function login(string $user, string $password): void
     {
+        if ($this->preauthenticated) {
+            return;
+        }
         $tag = $this->nextTag();
         $this->send($tag, 'LOGIN ' . imapQuote($user) . ' ' . imapQuote($password));
         $this->readStatus($tag, 'Anmeldung');
@@ -72,6 +86,9 @@ final class ImapClient
 
     public function authenticatePlain(string $authzid, string $authcid, string $password): void
     {
+        if ($this->preauthenticated) {
+            return;
+        }
         $tag = $this->nextTag();
         $this->send($tag, 'AUTHENTICATE PLAIN');
         $sent = false;
@@ -219,13 +236,9 @@ final class ImapClient
     {
         $tag = $this->nextTag();
         $this->send($tag, "UID FETCH $uid (UID FLAGS INTERNALDATE BODY.PEEK[])");
-        $tmp = tmpfile();
-        if ($tmp === false) {
-            throw new ImapException('Temporäre Datei konnte nicht angelegt werden.');
-        }
-        $haveLiteral = false;
-        $meta = '';
-        $size = 0;
+        $targetStream = null;
+        $targetSize = 0;
+        $targetParsed = null;
         try {
             while (true) {
                 $line = $this->readLine();
@@ -236,40 +249,59 @@ final class ImapClient
                 if (!str_starts_with($line, '* ') || !str_contains($line, ' FETCH ')) {
                     continue;
                 }
-                $fragments = [];
-                $cur = $line;
-                while (true) {
-                    if (preg_match('/\{(\d+)\}\r?\n$/', $cur, $m, PREG_OFFSET_CAPTURE)) {
-                        $len = (int)$m[1][0];
-                        $fragments[] = substr($cur, 0, $m[0][1]);
-                        $this->readBytesToStream($len, $tmp);
-                        $size = $len;
-                        $haveLiteral = true;
-                        $cur = $this->readLine();
-                    } else {
-                        $fragments[] = $cur;
-                        break;
+                $resp = tmpfile();
+                if ($resp === false) {
+                    throw new ImapConnectionException('Temporäre Datei konnte nicht angelegt werden.');
+                }
+                try {
+                    $fragments = [];
+                    $cur = $line;
+                    $size = 0;
+                    $hasLiteral = false;
+                    while (true) {
+                        if (preg_match('/\{(\d+)\}\r?\n$/', $cur, $m, PREG_OFFSET_CAPTURE)) {
+                            $len = (int)$m[1][0];
+                            $fragments[] = substr($cur, 0, $m[0][1]);
+                            $this->readBytesToStream($len, $resp);
+                            $size = $len;
+                            $hasLiteral = true;
+                            $cur = $this->readLine();
+                        } else {
+                            $fragments[] = $cur;
+                            break;
+                        }
+                    }
+                    $parsed = parseFetchMeta(implode(' ', $fragments));
+                    if ($hasLiteral && $parsed['uid'] === $uid) {
+                        if ($targetStream !== null) {
+                            fclose($targetStream);
+                        }
+                        rewind($resp);
+                        $targetStream = $resp;
+                        $targetSize = $size;
+                        $targetParsed = $parsed;
+                        $resp = null;
+                    }
+                } finally {
+                    if (is_resource($resp)) {
+                        fclose($resp);
                     }
                 }
-                $meta .= implode(' ', $fragments);
             }
-            if (!$haveLiteral) {
-                throw new ImapException("Nachricht $uid konnte nicht geladen werden.");
+            if ($targetStream === null || $targetParsed === null) {
+                throw new ImapMessageGoneException("Nachricht $uid konnte nicht geladen werden.");
             }
-            $parsed = parseFetchMeta($meta);
-            if ($parsed['uid'] !== null && $parsed['uid'] !== $uid) {
-                throw new ImapException('Unerwartete UID in der IMAP-Antwort.');
-            }
-            rewind($tmp);
             return [
                 'uid' => $uid,
-                'flags' => $parsed['flags'],
-                'internaldate' => $parsed['internaldate'],
-                'stream' => $tmp,
-                'size' => $size,
+                'flags' => $targetParsed['flags'],
+                'internaldate' => $targetParsed['internaldate'],
+                'stream' => $targetStream,
+                'size' => $targetSize,
             ];
         } catch (Throwable $e) {
-            fclose($tmp);
+            if (is_resource($targetStream)) {
+                fclose($targetStream);
+            }
             throw $e;
         }
     }
@@ -369,7 +401,7 @@ final class ImapClient
     private function writeAll(string $data): void
     {
         if (!is_resource($this->sock)) {
-            throw new ImapException('IMAP-Verbindung ist geschlossen.');
+            throw new ImapConnectionException('IMAP-Verbindung ist geschlossen.');
         }
         $len = strlen($data);
         $off = 0;
@@ -430,7 +462,7 @@ final class ImapClient
     private function readLine(): string
     {
         if (!is_resource($this->sock)) {
-            throw new ImapException('IMAP-Verbindung ist geschlossen.');
+            throw new ImapConnectionException('IMAP-Verbindung ist geschlossen.');
         }
         $line = '';
         while (!str_ends_with($line, "\n")) {
@@ -439,21 +471,21 @@ final class ImapClient
                 throw $this->ioFailure();
             }
             $line .= $chunk;
-            if (strlen($line) > 1048576) {
-                throw new ImapException('IMAP-Antwort ist zu lang.');
+            if (strlen($line) > 16777216) {
+                throw new ImapConnectionException('IMAP-Antwort ist zu lang.');
             }
         }
         return $line;
     }
 
-    private function ioFailure(): ImapException
+    private function ioFailure(): ImapConnectionException
     {
         $timedOut = false;
         if (is_resource($this->sock)) {
             $meta = stream_get_meta_data($this->sock);
             $timedOut = !empty($meta['timed_out']);
         }
-        return new ImapException($timedOut ? 'Zeitüberschreitung bei der IMAP-Verbindung.' : 'IMAP-Verbindung unterbrochen.');
+        return new ImapConnectionException($timedOut ? 'Zeitüberschreitung bei der IMAP-Verbindung.' : 'IMAP-Verbindung unterbrochen.');
     }
 
     /** @return array{0:?string,1:string} */

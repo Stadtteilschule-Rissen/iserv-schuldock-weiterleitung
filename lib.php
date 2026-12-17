@@ -70,17 +70,19 @@ function imapUtf7Encode(string $s): string
 /** @return array{uid:?int,flags:list<string>,internaldate:?string} */
 function parseFetchMeta(string $meta): array
 {
-    $uid = preg_match('/\bUID (\d+)/', $meta, $m) ? (int)$m[1] : null;
+    $uid = preg_match('/\bUID (\d+)/i', $meta, $m) ? (int)$m[1] : null;
     $flags = [];
-    if (preg_match('/\bFLAGS \(([^)]*)\)/', $meta, $m)) {
+    $flagMap = ['\\seen' => '\\Seen', '\\answered' => '\\Answered', '\\flagged' => '\\Flagged', '\\draft' => '\\Draft'];
+    if (preg_match('/\bFLAGS \(([^)]*)\)/i', $meta, $m)) {
         foreach (preg_split('/\s+/', trim($m[1])) ?: [] as $f) {
-            if (in_array($f, SCHULDOCK_COPY_FLAGS, true) && !in_array($f, $flags, true)) {
-                $flags[] = $f;
+            $canonical = $flagMap[strtolower($f)] ?? null;
+            if ($canonical !== null && !in_array($canonical, $flags, true)) {
+                $flags[] = $canonical;
             }
         }
     }
     $date = null;
-    if (preg_match('/\bINTERNALDATE "([^"]*)"/', $meta, $m)
+    if (preg_match('/\bINTERNALDATE "([^"]*)"/i', $meta, $m)
         && preg_match('/^\s?\d{1,2}-[A-Z][a-z]{2}-\d{4} \d{2}:\d{2}:\d{2} [+-]\d{4}$/', $m[1])) {
         $date = $m[1];
     }
@@ -189,28 +191,37 @@ function userAllowed(array $cfg, string $user): bool
     if (!$entries) {
         return true;
     }
-    if (in_array(mb_strtolower($user, 'UTF-8'), $entries, true)) {
-        return true;
-    }
     return userInAllowedGroupsOrRoles($user, $entries);
+}
+
+function iservDb(): PDO
+{
+    // IServ's PostgreSQL database, read-only peer login as role "schuldock".
+    static $pdo;
+    return $pdo ??= new PDO(
+        "pgsql:host=/run/postgresql;dbname=iserv;options='-c default_transaction_read_only=on -c statement_timeout=5000'",
+        'schuldock', null,
+        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]
+    );
+}
+
+function userIsActive(string $user): bool
+{
+    $st = iservDb()->prepare('select exists (select 1 from idm_user where "user" = ? and deleted is null)');
+    $st->execute([$user]);
+    return (bool)$st->fetchColumn();
 }
 
 /** @param list<string> $entries */
 function userInAllowedGroupsOrRoles(string $user, array $entries): bool
 {
-    // IServ's PostgreSQL database, read-only peer login as role "schuldock".
-    static $pdo;
-    $pdo ??= new PDO(
-        "pgsql:host=/run/postgresql;dbname=iserv;options='-c default_transaction_read_only=on -c statement_timeout=5000'",
-        'schuldock', null,
-        [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]
-    );
     $json = json_encode(array_values($entries), JSON_THROW_ON_ERROR);
-    $st = $pdo->prepare('select exists (
+    $st = iservDb()->prepare('select exists (
         select 1 from idm_user u
         where u."user" = ? and u.deleted is null
           and (
-            exists (
+            lower(u."user") in (select json_array_elements_text(?::json))
+            or exists (
               select 1 from idm_user_group ug
               join idm_group g on g.id = ug.group_id
               where ug.user_id = u.id and g.deleted is null
@@ -225,7 +236,7 @@ function userInAllowedGroupsOrRoles(string $user, array $entries): bool
             )
           )
     )');
-    $st->execute([$user, $json, $json, $json]);
+    $st->execute([$user, $json, $json, $json, $json]);
     return (bool)$st->fetchColumn();
 }
 
@@ -327,6 +338,7 @@ function userDefaults(): array
         'folders' => [],
         'last_run' => null,
         'last_error' => null,
+        'last_partial' => false,
         'last_count' => null,
         'schuldock_folders' => [],
     ];
@@ -382,6 +394,29 @@ function unlockUser($fh): void
     fclose($fh);
 }
 
+function deliveredKey(string $dest, string $hash): string
+{
+    return $dest . "\0" . $hash;
+}
+
+function deliveredLine(string $dest, string $hash): string
+{
+    return base64_encode($dest) . ':' . $hash;
+}
+
+/** @return array{0:string,1:string}|null */
+function parseDeliveredLine(string $line): ?array
+{
+    if (!preg_match('/^([A-Za-z0-9+\/=]+):([0-9a-f]{64})$/', $line, $m)) {
+        return null;
+    }
+    $dest = base64_decode($m[1], true);
+    if ($dest === false || !isValidLocalMailbox($dest)) {
+        return null;
+    }
+    return [$dest, $m[2]];
+}
+
 /** @return array<string,true> */
 function loadDelivered(string $dataDir, string $user): array
 {
@@ -392,23 +427,81 @@ function loadDelivered(string $dataDir, string $user): array
     $lines = file($paths['delivered'], FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
     $set = [];
     foreach ($lines ?: [] as $line) {
-        if (preg_match('/^[0-9a-f]{64}$/', $line)) {
-            $set[$line] = true;
+        $parsed = parseDeliveredLine($line);
+        if ($parsed !== null) {
+            $set[deliveredKey($parsed[0], $parsed[1])] = true;
         }
     }
     return $set;
 }
 
-function appendDelivered(string $dataDir, string $user, string $hash): void
+function appendDelivered(string $dataDir, string $user, string $dest, string $hash): void
 {
-    if (!preg_match('/^[0-9a-f]{64}$/', $hash)) {
-        throw new InvalidArgumentException('Ungültiger Nachrichten-Hash.');
+    if (!preg_match('/^[0-9a-f]{64}$/', $hash) || !isValidLocalMailbox($dest)) {
+        throw new InvalidArgumentException('Ungültiger Nachrichten-Hash oder Zielordner.');
     }
     $paths = userPaths($dataDir, $user);
-    if (file_put_contents($paths['delivered'], $hash . "\n", FILE_APPEND | LOCK_EX) === false) {
+    if (file_put_contents($paths['delivered'], deliveredLine($dest, $hash) . "\n", FILE_APPEND | LOCK_EX) === false) {
         throw new RuntimeException('Nachrichtenprotokoll konnte nicht geschrieben werden.');
     }
     @chmod($paths['delivered'], 0600);
+}
+
+function clearDelivered(string $dataDir, string $user): void
+{
+    @unlink(userPaths($dataDir, $user)['delivered']);
+}
+
+/** Migrate old per-user hash lines (without destination) to current destinations. @param list<string> $legacyDestinations */
+function migrateDelivered(string $dataDir, string $user, array $legacyDestinations): void
+{
+    $paths = userPaths($dataDir, $user);
+    if (!is_file($paths['delivered'])) {
+        return;
+    }
+    $lines = file($paths['delivered'], FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+    if ($lines === false) {
+        return;
+    }
+    $hasLegacy = false;
+    foreach ($lines as $line) {
+        if (preg_match('/^[0-9a-f]{64}$/', $line)) {
+            $hasLegacy = true;
+            break;
+        }
+    }
+    if (!$hasLegacy) {
+        return;
+    }
+    $dests = [];
+    foreach ($legacyDestinations as $dest) {
+        if (is_string($dest) && isValidLocalMailbox($dest)) {
+            $dests[$dest] = true;
+        }
+    }
+    if (!$dests) {
+        $dests = ['INBOX' => true];
+    }
+    $out = [];
+    foreach ($lines as $line) {
+        if (preg_match('/^[0-9a-f]{64}$/', $line)) {
+            foreach (array_keys($dests) as $dest) {
+                $out[deliveredLine($dest, $line)] = true;
+            }
+        } elseif (parseDeliveredLine($line) !== null) {
+            $out[$line] = true;
+        }
+    }
+    $tmp = $paths['delivered'] . '.tmp.' . bin2hex(random_bytes(4));
+    if (file_put_contents($tmp, implode("\n", array_keys($out)) . "\n") === false) {
+        @unlink($tmp);
+        throw new RuntimeException('Nachrichtenprotokoll konnte nicht migriert werden.');
+    }
+    @chmod($tmp, 0600);
+    if (!rename($tmp, $paths['delivered'])) {
+        @unlink($tmp);
+        throw new RuntimeException('Nachrichtenprotokoll konnte nicht migriert werden.');
+    }
 }
 
 function deleteUserData(string $dataDir, string $user): void
@@ -571,8 +664,22 @@ function ensureLocalFolder(ImapClient $local, string $mailbox, array &$existing)
     }
 }
 
+function initialFolderState(ImapClient $remote, string $source, bool $backfill): ?array
+{
+    if ($backfill) {
+        return null;
+    }
+    $info = $remote->examine($source);
+    $uidnext = $info['uidnext'];
+    if ($uidnext === null) {
+        $all = $remote->uidSearch('ALL');
+        $uidnext = ($all ? max($all) : 0) + 1;
+    }
+    return ['uidvalidity' => (int)$info['uidvalidity'], 'last_uid' => initialLastUid(false, (int)$uidnext)];
+}
+
 /**
- * Fetch new messages for one user, store progress and return [delivered, error].
+ * Fetch new messages for one user, store progress and return [delivered, error, partial].
  * The caller must hold the user lock.
  */
 function syncUser(string $dataDir, string $localUser, array $cfg, array &$data, string $cyrusPassword, int $timeBudget = 90, ?callable $log = null): array
@@ -582,115 +689,160 @@ function syncUser(string $dataDir, string $localUser, array $cfg, array &$data, 
     }
     $start = microtime(true);
     $delivered = 0;
+    $partial = false;
     $remote = null;
     $local = null;
     $log ??= static function (string $line): void {
     };
 
-    $finishError = static function (string $msg) use (&$data, $dataDir, $localUser, &$delivered): array {
+    $finish = static function (?string $error, bool $partial) use (&$data, $dataDir, $localUser, &$delivered): array {
         $data['last_run'] = date('Y-m-d H:i:s');
-        $data['last_error'] = mb_substr($msg, 0, 500);
+        $data['last_error'] = $error !== null ? mb_substr($error, 0, 500) : null;
+        $data['last_partial'] = $partial;
         $data['last_count'] = $delivered;
         saveUser($dataDir, $localUser, $data);
-        return ['delivered' => $delivered, 'error' => $data['last_error']];
+        return ['delivered' => $delivered, 'error' => $data['last_error'], 'partial' => $partial];
     };
 
     if (empty($data['schuldock_user']) || empty($data['password_enc'])) {
-        return $finishError('Zugangsdaten fehlen.');
+        return $finish('Zugangsdaten fehlen.', false);
     }
     if (empty($data['folders'])) {
-        $data['last_run'] = date('Y-m-d H:i:s');
-        $data['last_error'] = null;
-        $data['last_count'] = 0;
-        saveUser($dataDir, $localUser, $data);
-        return ['delivered' => 0, 'error' => null];
+        return $finish(null, false);
     }
 
     try {
         ensureDir($dataDir);
-        $key = encryptionKey($dataDir);
-        $password = decryptSecret($key, (string)$data['password_enc']);
+        $encKey = encryptionKey($dataDir);
+        $password = decryptSecret($encKey, (string)$data['password_enc']);
         if ($password === null) {
-            return $finishError('Gespeichertes Passwort konnte nicht entschlüsselt werden. Bitte erneut eingeben.');
+            return $finish('Gespeichertes Passwort konnte nicht entschlüsselt werden. Bitte erneut eingeben.', false);
         }
-        $remote = connectSchuldockImap($cfg, (string)$data['schuldock_user'], $password, 15.0);
-        $local = connectLocalImap($cfg, $localUser, $cyrusPassword, 15.0);
+        $connectTimeout = max(2.0, min(10.0, $timeBudget / 2));
+        $remote = connectSchuldockImap($cfg, (string)$data['schuldock_user'], $password, $connectTimeout);
+        $local = connectLocalImap($cfg, $localUser, $cyrusPassword, $connectTimeout);
         $existing = folderSet(localFolderNames($local));
+        $legacyDests = [];
+        foreach ($data['folders'] as $m) {
+            if (isset($m['dest']) && is_string($m['dest'])) {
+                $legacyDests[] = $m['dest'];
+            }
+        }
+        migrateDelivered($dataDir, $localUser, $legacyDests);
         $deliveredSet = loadDelivered($dataDir, $localUser);
+        $errors = [];
 
         foreach ($data['folders'] as &$mapping) {
             if (microtime(true) - $start >= $timeBudget) {
+                $partial = true;
                 break;
             }
             $source = (string)($mapping['source'] ?? '');
             $dest = (string)($mapping['dest'] ?? '');
             if ($source === '' || !isValidLocalMailbox($dest)) {
-                throw new RuntimeException('Ungültige Ordnerzuordnung.');
+                $errors[] = 'Ungültige Ordnerzuordnung.';
+                continue;
             }
-            $info = $remote->examine($source);
-            $uidvalidity = (int)$info['uidvalidity'];
-            $state = $mapping['state'] ?? null;
-            if (!is_array($state) || (int)($state['uidvalidity'] ?? -1) !== $uidvalidity) {
-                if (is_array($state)) {
-                    // UIDVALIDITY changed: scan again; delivered hashes suppress duplicates.
-                    $lastUid = 0;
-                } else {
-                    $uidnext = $info['uidnext'];
-                    if ($uidnext === null) {
-                        $all = $remote->uidSearch('ALL');
-                        $uidnext = ($all ? max($all) : 0) + 1;
+            try {
+                $info = $remote->examine($source);
+                $uidvalidity = (int)$info['uidvalidity'];
+                $state = $mapping['state'] ?? null;
+                if (!is_array($state) || (int)($state['uidvalidity'] ?? -1) !== $uidvalidity) {
+                    if (is_array($state)) {
+                        // UIDVALIDITY changed: scan again; delivered hashes per destination suppress duplicates.
+                        $lastUid = 0;
+                    } else {
+                        $uidnext = $info['uidnext'];
+                        if ($uidnext === null) {
+                            $all = $remote->uidSearch('ALL');
+                            $uidnext = ($all ? max($all) : 0) + 1;
+                        }
+                        $lastUid = initialLastUid(!empty($mapping['backfill']), (int)$uidnext);
                     }
-                    $lastUid = initialLastUid(!empty($mapping['backfill']), (int)$uidnext);
-                }
-                $mapping['state'] = ['uidvalidity' => $uidvalidity, 'last_uid' => $lastUid];
-                saveUser($dataDir, $localUser, $data);
-            } else {
-                $lastUid = (int)$state['last_uid'];
-            }
-
-            $uids = $lastUid > 0
-                ? nextUids($remote->uidSearch('UID ' . ($lastUid + 1) . ':*'), $lastUid)
-                : nextUids($remote->uidSearch('ALL'), 0);
-            $log("$localUser: $source -> $dest: " . count($uids) . ' neue Nachricht(en)');
-
-            foreach ($uids as $uid) {
-                if (microtime(true) - $start >= $timeBudget) {
-                    break 2;
-                }
-                $msg = $remote->fetchMessage($uid);
-                try {
-                    rewind($msg['stream']);
-                    $ctx = hash_init('sha256');
-                    hash_update_stream($ctx, $msg['stream']);
-                    $hash = hash_final($ctx);
-                    if (isset($deliveredSet[$hash])) {
-                        $mapping['state']['last_uid'] = $uid;
-                        saveUser($dataDir, $localUser, $data);
-                        continue;
-                    }
-                    ensureLocalFolder($local, $dest, $existing);
-                    rewind($msg['stream']);
-                    $local->appendMessage($dest, $msg['stream'], (int)$msg['size'], $msg['flags'], $msg['internaldate']);
-                    appendDelivered($dataDir, $localUser, $hash);
-                    $deliveredSet[$hash] = true;
-                    $mapping['state']['last_uid'] = $uid;
-                    $delivered++;
+                    $mapping['state'] = ['uidvalidity' => $uidvalidity, 'last_uid' => $lastUid];
                     saveUser($dataDir, $localUser, $data);
-                } finally {
-                    if (is_resource($msg['stream'])) {
-                        fclose($msg['stream']);
+                } else {
+                    $lastUid = (int)$state['last_uid'];
+                }
+
+                $uids = $lastUid > 0
+                    ? nextUids($remote->uidSearch('UID ' . ($lastUid + 1) . ':*'), $lastUid)
+                    : nextUids($remote->uidSearch('ALL'), 0);
+                $log("$localUser: $source -> $dest: " . count($uids) . ' neue Nachricht(en)');
+
+                foreach ($uids as $uid) {
+                    if (microtime(true) - $start >= $timeBudget) {
+                        $partial = true;
+                        break 2;
+                    }
+                    try {
+                        $msg = $remote->fetchMessage($uid);
+                    } catch (ImapMessageGoneException $e) {
+                        $mapping['state']['last_uid'] = $uid;
+                        unset($mapping['state']['fail_uid'], $mapping['state']['fail_count']);
+                        saveUser($dataDir, $localUser, $data);
+                        $log("$localUser: $source: UID $uid nicht mehr vorhanden, übersprungen");
+                        continue;
+                    } catch (ImapConnectionException $e) {
+                        throw $e;
+                    } catch (Throwable $e) {
+                        if ((int)($mapping['state']['fail_uid'] ?? 0) === $uid) {
+                            $mapping['state']['fail_count'] = (int)($mapping['state']['fail_count'] ?? 0) + 1;
+                        } else {
+                            $mapping['state']['fail_uid'] = $uid;
+                            $mapping['state']['fail_count'] = 1;
+                        }
+                        $skip = (int)$mapping['state']['fail_count'] >= 3;
+                        if ($skip) {
+                            $errors[] = "$source: Nachricht UID $uid konnte nach 3 Versuchen nicht geladen werden und wurde übersprungen.";
+                            $log("$localUser: $source: UID $uid nach 3 Fehlversuchen übersprungen");
+                            $mapping['state']['last_uid'] = $uid;
+                            unset($mapping['state']['fail_uid'], $mapping['state']['fail_count']);
+                        }
+                        saveUser($dataDir, $localUser, $data);
+                        if ($skip) {
+                            continue;
+                        }
+                        throw $e;
+                    }
+                    unset($mapping['state']['fail_uid'], $mapping['state']['fail_count']);
+                    try {
+                        rewind($msg['stream']);
+                        $ctx = hash_init('sha256');
+                        hash_update_stream($ctx, $msg['stream']);
+                        $hash = hash_final($ctx);
+                        $deliveryKey = deliveredKey($dest, $hash);
+                        if (isset($deliveredSet[$deliveryKey])) {
+                            $mapping['state']['last_uid'] = $uid;
+                            saveUser($dataDir, $localUser, $data);
+                            continue;
+                        }
+                        ensureLocalFolder($local, $dest, $existing);
+                        rewind($msg['stream']);
+                        $local->appendMessage($dest, $msg['stream'], (int)$msg['size'], $msg['flags'], $msg['internaldate']);
+                        appendDelivered($dataDir, $localUser, $dest, $hash);
+                        $deliveredSet[$deliveryKey] = true;
+                        $mapping['state']['last_uid'] = $uid;
+                        $delivered++;
+                        saveUser($dataDir, $localUser, $data);
+                    } finally {
+                        if (is_resource($msg['stream'])) {
+                            fclose($msg['stream']);
+                        }
                     }
                 }
+            } catch (ImapConnectionException $e) {
+                throw $e;
+            } catch (Throwable $e) {
+                $errors[] = $source . ': ' . $e->getMessage();
+                $log("$localUser: $source: Fehler: " . $e->getMessage());
+                continue;
             }
         }
         unset($mapping);
-        $data['last_run'] = date('Y-m-d H:i:s');
-        $data['last_error'] = null;
-        $data['last_count'] = $delivered;
-        saveUser($dataDir, $localUser, $data);
-        return ['delivered' => $delivered, 'error' => null];
+        return $finish($errors ? implode(' | ', $errors) : null, $partial);
     } catch (Throwable $e) {
-        return $finishError($e->getMessage());
+        return $finish($e->getMessage(), $partial);
     } finally {
         if ($remote) {
             $remote->close();

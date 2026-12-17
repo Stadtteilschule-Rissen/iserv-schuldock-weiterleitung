@@ -19,7 +19,7 @@ IServ-Postfach gespiegelt werden.
 - pro Zuordnung wählbar: nur neue Nachrichten oder auch bestehende Nachrichten beim ersten Abruf
 - Abgleich alle 5 Minuten per systemd-Timer; zusätzlich „Jetzt synchronisieren“ per Knopfdruck
 - Flags (`\Seen`, `\Answered`, `\Flagged`, `\Draft`) und Eingangsdatum werden übernommen
-- Deduplizierung über SHA-256 des Rohmaterials (keine doppelten Kopien nach Abstürzen/Neuscan)
+- Deduplizierung je Zielordner über SHA-256 des Rohmaterials (verhindert doppelte Kopien bei Neuscan/UIDVALIDITY-Wechsel)
 - bestehende IServ-Installation bleibt unangetastet: kein `doveadm`, keine IServ-Datenbankänderungen
 
 ## Wie es funktioniert
@@ -54,7 +54,7 @@ den Timer `iserv-schuldock-weiterleitung-sync.timer` und einmalig den Navigation
 Verwaltung > Navigation anpassbar).
 
 Danach im Menü **Schuldock-Weiterleitung** öffnen, Schuldock-Benutzerkonto und -Passwort
-eintragen, „Automatisch abgleichen (alle 5 Minuten)“ anhaken und speichern. Anschließend unter „Ordner“ die
+eintragen, „E-Mail-Abgleich aktiv“ anhaken und speichern. Anschließend unter „Ordner“ die
 gewünschten Schuldock-Ordner den lokalen Zielordnern zuordnen (oder einen neuen Ordner
 angeben, der im IServ angelegt wird). „Auch bereits vorhandene Nachrichten übernehmen“
 holt beim ersten Abgleich den kompletten Ordner; ohne Haken beginnt der Abgleich mit
@@ -97,6 +97,12 @@ systemd-Diensten per `LoadCredential` übergeben.
   der Schlüssel lesbar; das Passwort ist also kein Geheimnis gegenüber Server-Admins.
 - Benutzer:innen können ihre Zugangsdaten und Einstellungen jederzeit über „Zugangsdaten
   und Einstellungen löschen“ entfernen; bereits abgeholte E-Mails bleiben im Postfach.
+- Gelöschte oder nicht mehr freigeschaltete IServ-Konten werden nicht mehr abgeglichen.
+  Deren verschlüsselte Dateien unter `/var/lib/iserv-schuldock-weiterleitung/users/`
+  werden nicht automatisch gelöscht und können bei Bedarf als root entfernt werden.
+- Nach einer Änderung des OAuth-Clients oder von `/var/lib/iserv/pwd/cyrus.pwd`
+  `systemctl restart iserv-schuldock-weiterleitung` ausführen, damit der Dienst die
+  neuen systemd-Credentials liest.
 - Die aus Schuldock geholten E-Mails werden lokal im IServ-Postfach abgelegt; die
   Originale verbleiben in Schuldock. Klärt Umfang und Einwilligung vorher mit der
   Datenschutzbeauftragten bzw. dem Datenschutzbeauftragten.

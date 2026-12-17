@@ -60,9 +60,7 @@ assert(!validLocalUser('a..b'));
 assert(normalizedAllowed([]) === []);
 assert(normalizedAllowed(['allowed_users' => [' Soeren.Schroeder ', '', 'st-kollegium', 'Teacher', 'teacher']]) === ['soeren.schroeder', 'st-kollegium', 'teacher']);
 assert(userAllowed([], 'soeren.schroeder'));
-assert(userAllowed(['allowed_users' => []], 'anyone'));
-assert(userAllowed(['allowed_users' => ['soeren.schroeder']], 'soeren.schroeder'));
-assert(userAllowed(['allowed_users' => ['Soeren.Schroeder']], 'soeren.schroeder'));
+assert(userAllowed(['allowed_users' => ['', '  ']], 'anyone'));
 
 // --- FETCH metadata ---------------------------------------------------------
 $meta = "* 5 FETCH (UID 42 INTERNALDATE \"17-Dec-2026 10:00:00 +0100\" FLAGS (\\Seen \\Answered \\Recent \\Deleted) BODY[] )\r\n";
@@ -76,6 +74,8 @@ assert($p['internaldate'] === ' 5-Dec-2026 09:11:12 -0500');
 $p = parseFetchMeta('* 1 FETCH (FLAGS ())');
 assert($p['uid'] === null && $p['flags'] === [] && $p['internaldate'] === null);
 assert(parseFetchMeta('* 1 FETCH (INTERNALDATE "not a date")')['internaldate'] === null);
+$p = parseFetchMeta('* 1 FETCH (uid 9 flags (\\seen \\FLAGGED))');
+assert($p['uid'] === 9 && $p['flags'] === ['\\Seen', '\\Flagged']);
 assert(appendFlagString(['\\Seen', '\\Recent', '\\Seen']) === '(\\Seen)');
 assert(appendFlagString([]) === '()');
 
@@ -110,9 +110,21 @@ saveUser($dir, $user, $data);
 $loaded = loadUser($dir, $user);
 assert($loaded !== null && $loaded['schuldock_user'] === 'abc');
 assert((fileperms(userPaths($dir, $user)['json']) & 0777) === 0600);
-appendDelivered($dir, $user, str_repeat('a', 64));
+// delivered log is scoped by destination
+appendDelivered($dir, $user, 'INBOX/Schuldock', str_repeat('a', 64));
 $hashes = loadDelivered($dir, $user);
-assert(isset($hashes[str_repeat('a', 64)]));
+assert(isset($hashes[deliveredKey('INBOX/Schuldock', str_repeat('a', 64))]));
+assert(!isset($hashes[deliveredKey('INBOX', str_repeat('a', 64))]));
+
+// legacy hash lines (without destination) migrate to the current destinations
+file_put_contents(userPaths($dir, $user)['delivered'], str_repeat('b', 64) . "\n", FILE_APPEND);
+migrateDelivered($dir, $user, ['INBOX/Schuldock', 'INBOX']);
+$hashes = loadDelivered($dir, $user);
+assert(isset($hashes[deliveredKey('INBOX/Schuldock', str_repeat('a', 64))]));
+assert(isset($hashes[deliveredKey('INBOX/Schuldock', str_repeat('b', 64))]));
+assert(isset($hashes[deliveredKey('INBOX', str_repeat('b', 64))]));
+assert(!isset($hashes[deliveredKey('INBOX', str_repeat('a', 64))]));
+assert(!preg_match('/^[0-9a-f]{64}$/m', (string)file_get_contents(userPaths($dir, $user)['delivered'])));
 deleteUserData($dir, $user);
 assert(loadUser($dir, $user) === null);
 unlockUser($lock);

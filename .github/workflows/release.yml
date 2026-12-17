@@ -17,7 +17,8 @@ jobs:
       - name: Build package
         run: |
           apt-get update -q
-          apt-get install -qy --no-install-recommends build-essential debhelper
+          apt-get install -qy --no-install-recommends build-essential debhelper php-cli php-mbstring
+          php -d zend.assertions=1 -d assert.exception=1 test.php
           test "$(dpkg-parsechangelog -S Version)" = "${GITHUB_REF_NAME#v}" # tag must match debian/changelog
           chmod +x debian/rules debian/postinst debian/prerm debian/postrm
           dpkg-buildpackage -us -uc -b

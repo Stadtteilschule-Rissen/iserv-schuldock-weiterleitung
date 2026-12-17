@@ -6,5 +6,7 @@ if [ "$1" = configure ]; then
 fi
 
 systemctl daemon-reload >/dev/null 2>&1 || true
+# Restart active web service on configure/upgrade so new code and fresh LoadCredential copies (OAuth/Cyrus) apply.
+systemctl try-restart iserv-schuldock-weiterleitung.service >/dev/null 2>&1 || true
 
 #DEBHELPER#

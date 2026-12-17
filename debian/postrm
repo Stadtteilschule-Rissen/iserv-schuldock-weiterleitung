@@ -17,6 +17,10 @@ if [ "$1" = purge ]; then
     rm -rf /etc/schuldock-weiterleitung
     rm -rf /var/lib/iserv-schuldock-weiterleitung
     rm -f /var/lib/iserv/auth/credentials/schuldock-weiterleitung.json /var/lib/iserv/auth/credentials/schuldock-weiterleitung.php
+    if runuser -u postgres -- psql -d iserv -Atc "select 1 from pg_roles where rolname = 'schuldock'" 2>/dev/null | grep -qx 1; then
+        runuser -u postgres -- psql -q -d iserv -c "DROP OWNED BY schuldock" >/dev/null 2>&1 || true
+        runuser -u postgres -- psql -q -d iserv -c "DROP ROLE schuldock" >/dev/null 2>&1 || true
+    fi
     deluser --system --quiet schuldock || true
     delgroup --system --quiet schuldock >/dev/null 2>&1 || true
 fi

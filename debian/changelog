@@ -1,3 +1,17 @@
+iserv-schuldock-weiterleitung (1.0.5) stable; urgency=medium
+
+  * Dedupe-Protokoll jetzt je Zielordner (mit Migration alter Einträge);
+    Kontowechsel setzt alte Ordnerzuordnungen und Protokoll zurück.
+  * Ordner ohne Backfill merken sich den UID-Stand schon beim Hinzufügen.
+  * Abgleich isoliert Fehler je Ordner, überspringt fehlende UIDs und
+    protokolliert Fehlversuche; Teilabbrüche durch Zeitlimit werden angezeigt.
+  * Freigabeliste prüft auch direkte Benutzernamen gegen aktive Konten;
+    gelöschte Konten werden nicht mehr abgeglichen; private Session-Ablage,
+    nicht-blockierende Sperren, Neustart bei Paket-Upgrade, idempotentes
+    SQL-Skript und Aufräumen der DB-Rolle bei purge; robustere IMAP-Antworten.
+
+ -- Stadtteilschule Rissen <noreply@campus-rissen.de>  Thu, 17 Dec 2026 17:00:00 +0100
+
 iserv-schuldock-weiterleitung (1.0.4) stable; urgency=medium
 
   * Oberfläche: Schalter klarer als „Automatisch abgleichen (alle 5 Minuten)“
